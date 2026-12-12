@@ -41,23 +41,7 @@ public static class UriExtension
         if (firstPathSlash < 0)
         {
             // No path at all: insert "/{replacement}" before suffix
-            int prefixLen = suffixStart;
-            int afterLen = span.Length - suffixStart;
-
-            int totalLen = prefixLen + 1 + escapedReplacement.Length + afterLen;
-
-            var result = string.Create(totalLen, (s, prefixLen, afterLen, escapedReplacement), static (dest, state) =>
-            {
-                (string src, int pLen, int aLen, string repl) = state;
-                src.AsSpan(0, pLen)
-                   .CopyTo(dest);
-                dest[pLen] = '/';
-                repl.AsSpan()
-                    .CopyTo(dest.Slice(pLen + 1));
-                src.AsSpan(src.Length - aLen, aLen)
-                   .CopyTo(dest.Slice(pLen + 1 + repl.Length));
-            });
-
+            string result = string.Concat(span[..suffixStart], "/", escapedReplacement, span[suffixStart..]);
             return new System.Uri(result, UriKind.Absolute);
         }
 
@@ -68,16 +52,7 @@ public static class UriExtension
         // Safety fallback (shouldn’t happen for absolute URIs, but keep it cheap)
         if (lastSlash < 0)
         {
-            var result = string.Create(span.Length + 1 + escapedReplacement.Length, (s, escapedReplacement), static (dest, state) =>
-            {
-                (string src, string repl) = state;
-                src.AsSpan()
-                   .CopyTo(dest);
-                dest[src.Length] = '/';
-                repl.AsSpan()
-                    .CopyTo(dest.Slice(src.Length + 1));
-            });
-
+            string result = string.Concat(s, "/", escapedReplacement);
             return new System.Uri(result, UriKind.Absolute);
         }
 
@@ -86,22 +61,11 @@ public static class UriExtension
             lastSlash = firstPathSlash;
 
         int beforeLen = lastSlash + 1; // include slash
-        int afterLen2 = span.Length - suffixStart; // includes ?/# or empty
+        if (beforeLen <= suffixStart && span[beforeLen..suffixStart].SequenceEqual(escapedReplacement) &&
+            string.Equals(uri.OriginalString, s, StringComparison.Ordinal))
+            return uri;
 
-        int totalLen2 = beforeLen + escapedReplacement.Length + afterLen2;
-
-        var result2 = string.Create(totalLen2, (s, beforeLen, suffixStart, escapedReplacement), static (dest, state) =>
-        {
-            (string src, int bLen, int sufStart, string repl) = state;
-
-            src.AsSpan(0, bLen)
-               .CopyTo(dest);
-            repl.AsSpan()
-                .CopyTo(dest.Slice(bLen));
-            src.AsSpan(sufStart)
-               .CopyTo(dest.Slice(bLen + repl.Length));
-        });
-
+        string result2 = string.Concat(span[..beforeLen], escapedReplacement, span[suffixStart..]);
         return new System.Uri(result2, UriKind.Absolute);
     }
 
@@ -136,23 +100,10 @@ public static class UriExtension
             return uri;
 
         int beforeLen = lastSlash + 1; // keep trailing slash
-        int afterLen = span.Length - suffixStart; // keep ?/#
-
-        // If nothing changes, just return original
-        if (beforeLen == suffixStart && afterLen == span.Length - suffixStart)
+        if (beforeLen == suffixStart)
             return uri;
 
-        int totalLen = beforeLen + afterLen;
-
-        var result = string.Create(totalLen, (s, beforeLen, suffixStart), static (dest, state) =>
-        {
-            (string src, int bLen, int sufStart) = state;
-            src.AsSpan(0, bLen)
-               .CopyTo(dest);
-            src.AsSpan(sufStart)
-               .CopyTo(dest.Slice(bLen));
-        });
-
+        string result = string.Concat(span[..beforeLen], span[suffixStart..]);
         return new System.Uri(result, UriKind.Absolute);
     }
 

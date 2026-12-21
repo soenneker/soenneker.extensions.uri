@@ -32,4 +32,29 @@ public class UriExtensionTests : UnitTest
 
         await Assert.That(threw).IsTrue();
     }
+
+    [Test]
+    public async System.Threading.Tasks.ValueTask ReplaceLastSegment_MatchesFrameworkEscaping()
+    {
+        const string prefix = "https://example.com/api/";
+        var uri = new System.Uri(prefix + "old?download=1#result");
+        string[] segments =
+        [
+            "A-Z_a.b~9", "a/b%20c?d#e", "\u00e9 \u2615\U0001F680", "broken\ud800",
+            new string('x', 127) + "&", new string('\u2615', 129), new string('a', 500) + "?" + new string('b', 500)
+        ];
+
+        foreach (string segment in segments)
+        {
+            string expected = prefix + System.Uri.EscapeDataString(segment) + "?download=1#result";
+            await Assert.That(uri.ReplaceLastSegment(segment).OriginalString).IsEqualTo(expected);
+        }
+    }
+
+    [Test]
+    public async System.Threading.Tasks.ValueTask ReplaceLastSegment_ReusesUnchangedEscapedUri()
+    {
+        var uri = new System.Uri("https://example.com/a%20b");
+        await Assert.That(ReferenceEquals(uri, uri.ReplaceLastSegment("a b"))).IsTrue();
+    }
 }

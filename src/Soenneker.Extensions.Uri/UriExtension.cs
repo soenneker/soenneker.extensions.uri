@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Buffers;
+using System.Text;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 
@@ -26,8 +28,70 @@ public static class UriExtension
         ArgumentNullException.ThrowIfNull(uri);
         ArgumentNullException.ThrowIfNull(replacement);
 
-        string escapedReplacement = EscapePathSegment(replacement);
+        if (replacement is "." or "..")
+            throw new UriFormatException("A dot-only replacement cannot be represented as a safe URI path segment.");
 
+        int first = replacement.AsSpan().IndexOfAnyExcept(_unreserved);
+        if (first < 0)
+            return ReplaceSegment(uri, replacement);
+
+        return ReplaceEscapedSegment(uri, replacement, first);
+    }
+
+    private static readonly SearchValues<char> _unreserved =
+        SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~");
+
+    private static System.Uri ReplaceEscapedSegment(System.Uri uri, string replacement, int first)
+    {
+        const string hex = "0123456789ABCDEF";
+        const int stackLimit = 128;
+        // Bound scratch storage for inputs outside the URI length limit.
+        if (replacement.Length > 65_535)
+            return ReplaceSegment(uri, System.Uri.EscapeDataString(replacement));
+
+        int end = replacement.Length;
+        if (end - first > stackLimit)
+            end = first + replacement.AsSpan(first).LastIndexOfAnyExcept(_unreserved) + 1;
+
+        ReadOnlySpan<char> middle = replacement.AsSpan(first, end - first);
+        // A UTF-16 code unit needs at most three UTF-8 bytes. Each byte can expand to %XX.
+        int maxBytes = middle.Length <= stackLimit / 3 ? middle.Length * 3 : Encoding.UTF8.GetByteCount(middle);
+        int capacity = first + maxBytes * 3 + (replacement.Length - end);
+        byte[]? rentedBytes = null;
+        char[]? rentedChars = null;
+        try
+        {
+            Span<byte> bytes = maxBytes <= stackLimit ? stackalloc byte[stackLimit] : (rentedBytes = ArrayPool<byte>.Shared.Rent(maxBytes));
+            Span<char> buffer = capacity <= stackLimit * 3 ? stackalloc char[stackLimit * 3] : (rentedChars = ArrayPool<char>.Shared.Rent(capacity));
+            int count = Encoding.UTF8.GetBytes(middle, bytes);
+            replacement.AsSpan(0, first).CopyTo(buffer);
+            int pos = first;
+            foreach (byte b in bytes[..count])
+            {
+                if (_unreserved.Contains((char)b))
+                    buffer[pos++] = (char)b;
+                else
+                {
+                    buffer[pos++] = '%';
+                    buffer[pos++] = hex[b >> 4];
+                    buffer[pos++] = hex[b & 15];
+                }
+            }
+
+            replacement.AsSpan(end).CopyTo(buffer[pos..]);
+            return ReplaceSegment(uri, buffer[..(pos + replacement.Length - end)]);
+        }
+        finally
+        {
+            if (rentedChars is not null)
+                ArrayPool<char>.Shared.Return(rentedChars, clearArray: true);
+            if (rentedBytes is not null)
+                ArrayPool<byte>.Shared.Return(rentedBytes, clearArray: true);
+        }
+    }
+
+    private static System.Uri ReplaceSegment(System.Uri uri, ReadOnlySpan<char> escapedReplacement)
+    {
         // absoluteUri includes query/fragment
         string s = uri.AbsoluteUri;
         ReadOnlySpan<char> span = s.AsSpan();
@@ -112,16 +176,6 @@ public static class UriExtension
     {
         int i = span.IndexOfAny('?', '#');
         return i < 0 ? span.Length : i;
-    }
-
-    private static string EscapePathSegment(string replacement)
-    {
-        // System.Uri canonicalizes dot-only segments as navigation, even when the dots are escaped.
-        return replacement switch
-        {
-            "." or ".." => throw new UriFormatException("A dot-only replacement cannot be represented as a safe URI path segment."),
-            _ => System.Uri.EscapeDataString(replacement)
-        };
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

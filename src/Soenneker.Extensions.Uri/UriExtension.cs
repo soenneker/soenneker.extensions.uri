@@ -137,6 +137,13 @@ public static class UriExtension
     private static int GetFirstPathSlash(ReadOnlySpan<char> span)
     {
         // Find "://"
+        // AbsoluteUri normalizes the scheme to lowercase.
+        if (span.StartsWith("https://", StringComparison.Ordinal))
+        {
+            int slash = span[8..].IndexOf('/');
+            return slash < 0 ? -1 : slash + 8;
+        }
+
         int schemeSep = span.IndexOf("://".AsSpan());
         if (schemeSep < 0)
             return -1;
